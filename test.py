@@ -72,5 +72,5 @@ def get_ssid_pwd():
 # 使用示例
 if __name__ == "__main__":
     # 示例数据
-    set_ssid_pwd('yeesu_aa:b5:8e:ae:0a:4a', 'Yeesu123456')
+    set_ssid_pwd('ACCELaser-HD1_aa:b5:8e:ae:0a:4a', 'Yeesu123456')
     # get_ssid_pwd()
