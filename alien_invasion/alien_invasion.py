@@ -11,11 +11,16 @@ class GameSettings:
             self.bg_color = (230, 230, 230)
             self.ship_speed = 20
             self.ship_num = 3
+            self.ship_invincible = False
+            self.invincible_bufftime = 0
             self.bullet_speed = 15
             self.bullet_cooltime = 500  # milliseconds
             self.bullet_width = 3
             self.bullet_height = 15
             self.bullet_color = (60, 60, 60)
+            self.bullet_line = 1
+            self.bullet_buff_time = 0
+            self.speed_buff_time = 0
             self.alien_speed = 3
             self.alien_drop_speed = 40
             self.alien_direction = 1  # 1 represents right; -1 represents left
@@ -24,22 +29,27 @@ class GameSettings:
             self.alien_points = 100
             self.boss_speed = 2
             self.boss_points = 1000
+            self.boss_attack_cooltime = 5000  
             self.laser_color = (200, 0, 0)
             self.laser_width = 10
             self.laser_height = self.screen_height
             self.laser_duration = 2000  # 激光持续时间，单位为毫秒
+            self.prop_size = 30
+            self.prop_speed = 5
+            self.shield_active = False
+            self.shield_durability = 0
+            
 
 class GameStats:
     def __init__(self, ai_game):
         self.settings = ai_game.settings
         self.reset_stats()
-
         self.game_active = False
         self.high_score = self._load_high_score()
 
     def reset_stats(self):
         self.ships_left = self.settings.ship_num
-        self.score = 1000
+        self.score = 0
         
     def _load_high_score(self):
         try:
@@ -97,7 +107,7 @@ class Scoreboard:
 
     def prep_life(self):
         self.hearts = []
-        self.heart_image = pygame.image.load(r"C:\Users\hh\Desktop\python\alien_invasion\heart.bmp")
+        self.heart_image = pygame.image.load(r"C:\Users\hh\Desktop\python\alien_invasion\heart.png")
         self.heart_image = pygame.transform.scale(self.heart_image, (40, 40))
         
         for life_num in range(self.stats.ships_left):
@@ -135,9 +145,15 @@ class Ship(pygame.sprite.Sprite):
         self.moving_down = False
 
     def blitme(self):
-        self.screen.blit(self.image, self.rect)
+        if self.settings.ship_invincible:
+            if (pygame.time.get_ticks() // 200) % 2 == 0:  
+                self.screen.blit(self.image, self.rect)
+        else:
+            self.screen.blit(self.image, self.rect)
+                 
 
     def update(self):
+        current_time = pygame.time.get_ticks()
         if self.moving_right and self.rect.right < self.screen_rect.right:
             self.x += self.settings.ship_speed
         if self.moving_left and self.rect.left > 0:
@@ -149,19 +165,47 @@ class Ship(pygame.sprite.Sprite):
         self.rect.x = self.x
         self.rect.y = self.y
 
+        if current_time > self.settings.speed_buff_time:
+            self.settings.ship_speed = 20
+            self.settings.speed_buff_time = 0
+        if current_time > self.settings.invincible_bufftime:
+            self.settings.ship_invincible = False
+            self.settings.invincible_bufftime = 0
+
     def center_ship(self):
         self.rect.midbottom = self.screen_rect.midbottom
         self.x = float(self.rect.x)
         self.y = float(self.rect.y)
 
+class Shield():
+    def __init__(self, ai_game, ship):
+        self.screen = ai_game.screen
+        self.settings = ai_game.settings
+        self.ship = ship
+
+    def draw_shield(self):
+        self.Alpha = 100 + int(50 * math.sin(pygame.time.get_ticks() / 200)) #50-150循环变化
+        self.shield_surface = pygame.Surface((self.ship.rect.width * 2, self.ship.rect.height * 2), pygame.SRCALPHA)
+        time = pygame.time.get_ticks() * 0.005
+        radius = self.ship.rect.height
+        if self.settings.shield_active:     
+            pygame.draw.circle(self.shield_surface, (0, 150, 255, self.Alpha),
+                                (self.shield_surface.get_width() // 2, self.shield_surface.get_height() // 2), radius)
+            self.screen.blit(self.shield_surface, self.shield_surface.get_rect(center=self.ship.rect.center))    
+            for angle in range(0, 360, 30):
+                x = self.ship.rect.centerx + int(radius * math.cos(math.radians(angle) + time))
+                y = self.ship.rect.centery + int(radius * math.sin(math.radians(angle) + time))
+                pygame.draw.circle(self.screen, (0, 150, 255), (x, y), 3)
+
 class Bullet(pygame.sprite.Sprite):
-    def __init__ (self,ai_game):
+    def __init__ (self,ai_game, offset_x=0):
         super().__init__()
         self.screen = ai_game.screen
         self.settings = ai_game.settings
         self.color = self.settings.bullet_color
         self.rect = pygame.Rect(0,0,self.settings.bullet_width,self.settings.bullet_height)
         self.rect.midtop = ai_game.ship.rect.midtop
+        self.rect.x += offset_x
         self.y = float(self.rect.y)
 
     def update(self):
@@ -221,11 +265,23 @@ class Alien_Trace(Alien):
             self.rect.y += dy * self.settings.alien_speed
 
 class Explosion(pygame.sprite.Sprite):
-    def __init__(self, actor):
+    def __init__(self, center):
         super().__init__()
-        self.explosion_images = r"C:\Users\hh\Desktop\python\alien_invasion\explosion"
-        self.rect = self.explosion_images.get_rect(center = actor.rect.center)
+        self.images = []
+        for i in range(2):
+            img = pygame.image.load(r"C:\Users\hh\Desktop\python\alien_invasion\explosion{}.png".format(i))
+            self.images.append(img)
         self.frame_index = 0
+        self.image = self.images[self.frame_index]
+        self.rect = self.image.get_rect(center = center)
+        self.frame_rate = 10
+        self.animation_cycle = 5
+
+    def update(self):
+        self.frame_rate -= 1
+        self.image = self.images[self.frame_rate // self.animation_cycle % 2]
+        if self.frame_rate <= 0:
+            self.kill()
 
 class Boss(Alien):
     def __init__(self, ai_game):
@@ -239,33 +295,39 @@ class Boss(Alien):
         self.speed = self.settings.boss_speed
         self.boss = None
         self.attack_timer = pygame.time.get_ticks()
+        self.attacking = False
 
     def update(self):
-        self.x += self.speed * self.alien_direction
-        self.rect.x = float(self.x)
-        screen_rect = self.screen.get_rect()
-        if self.rect.right >= screen_rect.right or self.rect.left <= 0:
-            self.alien_direction *= -1
+        if not self.attacking:
+            self.x += self.speed * self.alien_direction
+            self.rect.x = float(self.x)
+            screen_rect = self.screen.get_rect()
+            if self.rect.right >= screen_rect.right or self.rect.left <= 0:
+                self.alien_direction *= -1
 
         if self.health <= 50 and self.phase == 1: #变换形态
             self.phase = 2
-            self.speed *= 1.5
+            self.speed *= 2
 
         current_time = pygame.time.get_ticks()
-        if current_time - self.attack_timer > 2000: #每2秒攻击一次
+        if current_time - self.attack_timer > self.settings.boss_attack_cooltime: 
             self.attack()
             self.attack_timer = current_time
 
     def take_damage(self, damage):
         self.health -= damage      
 
-    def attack(self):
+    def attack(self):   
         if self.phase == 1:
             bomb = Bomb(self.ai_game, self)
             self.ai_game.bombs.add(bomb)
         elif self.phase == 2:
+            self.attacking = True
             laser = Laser(self.ai_game, self)
             self.ai_game.lasers.add(laser)
+
+        pygame.time.set_timer(pygame.USEREVENT + 1, self.settings.laser_duration)
+
         
     def blitme(self):
         self.screen.blit(self.image, self.rect)
@@ -309,6 +371,55 @@ class Laser(pygame.sprite.Sprite):
     def draw_laser(self):
         pygame.draw.rect(self.screen, self.settings.laser_color, self.rect)
 
+class Prop(pygame.sprite.Sprite):
+    def __init__(self, ai_game):
+        super().__init__()
+        self.ai_game = ai_game
+        self.screen = ai_game.screen
+        self.seetings = ai_game.settings
+
+    def update(self):
+        self.rect.y += self.ai_game.settings.prop_speed
+        if self.rect.top > self.ai_game.settings.screen_height:
+            self.kill()
+
+
+class Add_life_prop(Prop):
+    def __init__(self, ai_game):
+        super().__init__(ai_game)
+        self.image = pygame.image.load(r"C:\Users\hh\Desktop\python\alien_invasion\add_life.png")
+        self.image = pygame.transform.scale(self.image, (ai_game.settings.prop_size, ai_game.settings.prop_size))
+        self.type = "life"
+        self.rect = self.image.get_rect()
+        self.rect.center = (random.randint(0, ai_game.settings.screen_width - self.rect.width), 0)
+
+class Add_bullet_prop(Prop):
+    def __init__(self, ai_game):
+        super().__init__(ai_game)
+        self.image = pygame.image.load(r"C:\Users\hh\Desktop\python\alien_invasion\add_bullet.png")
+        self.image = pygame.transform.scale(self.image, (ai_game.settings.prop_size, ai_game.settings.prop_size))
+        self.type = "bullet"
+        self.rect = self.image.get_rect()
+        self.rect.center = (random.randint(0, ai_game.settings.screen_width - self.rect.width), 0)
+
+class Add_defend_prop(Prop):
+    def __init__(self, ai_game):
+        super().__init__(ai_game)
+        self.image = pygame.image.load(r"C:\Users\hh\Desktop\python\alien_invasion\add_defend.png")
+        self.image = pygame.transform.scale(self.image, (ai_game.settings.prop_size, ai_game.settings.prop_size))
+        self.type = "defend"
+        self.rect = self.image.get_rect()
+        self.rect.center = (random.randint(0, ai_game.settings.screen_width - self.rect.width), 0)
+
+class Add_speed_prop(Prop):
+    def __init__(self, ai_game):
+        super().__init__(ai_game)
+        self.image = pygame.image.load(r"C:\Users\hh\Desktop\python\alien_invasion\add_speed.png")
+        self.image = pygame.transform.scale(self.image, (ai_game.settings.prop_size, ai_game.settings.prop_size))
+        self.type = "speed"
+        self.rect = self.image.get_rect()
+        self.rect.center = (random.randint(0, ai_game.settings.screen_width - self.rect.width), 0)
+
 class AlienInvasion:
 
     def __init__(self):
@@ -317,29 +428,38 @@ class AlienInvasion:
         self.screen = pygame.display.set_mode((self.settings.screen_width, self.settings.screen_height))
         self.stats = GameStats(self)
         self.ship = Ship(self)
-        self.boss = Boss(self)
+        self.shield = Shield(self, self.ship)
+        self.boss = None
         self.bombs = pygame.sprite.Group()
         self.lasers = pygame.sprite.Group()
         self.bullets = pygame.sprite.Group()
-        self.aliens = pygame.sprite.Group()   
+        self.aliens = pygame.sprite.Group()
+        self.props = pygame.sprite.Group()   
+        self.explosions = pygame.sprite.Group()
         self.aliens_reload = 0
         pygame.display.set_caption("Alien Invasion")
 
         self.play_button = Button(self, "Start")
         self.sb = Scoreboard(self)
+        self.bgm = pygame.mixer.music.load(r"C:\Users\hh\Desktop\python\alien_invasion\bgm.mp3")
+        pygame.mixer.music.play(-1)
 
     def run_game(self):
         clock = pygame.time.Clock()
         while True:
             self._check_events()
             if self.stats.game_active:
+                self._music_update()
                 self.ship.update()
-                # self._create_fleet()
+                self._create_fleet()
+                self._create_prop()
+                self._fire_bullet()
                 self._update_bullets()
                 self._update_aliens()
                 self._update_boss()
                 self._update_bombs()
                 self._update_lasers()
+                self._update_props()
 
             self._update_screen()
             clock.tick(60)
@@ -374,6 +494,11 @@ class AlienInvasion:
                 elif event.type == pygame.MOUSEBUTTONDOWN:
                     mouse_pos = pygame.mouse.get_pos()
                     self._check_play_button(mouse_pos)
+                
+                elif event.type == pygame.USEREVENT + 1:
+                    if self.boss:
+                        self.boss.attacking = False
+                        pygame.time.set_timer(pygame.USEREVENT + 1, 0)  # 关闭定时器
 
    
     def _update_screen(self):
@@ -387,20 +512,46 @@ class AlienInvasion:
             bomb.blitme()
         for laser in self.lasers.sprites():
             laser.draw_laser()
+        self.props.draw(self.screen)
         self.aliens.draw(self.screen)
+        self.shield.draw_shield()
+        self.explosions.draw(self.screen)
+        self.explosions.update()
         self.sb.show_score()
         if not self.stats.game_active:
             self.play_button.draw_button()
         pygame.display.flip()
 
-    def _update_bullets(self):
-        last_time = getattr(self, 'last_bullet_time', 0)
-        self.bullets.update() # Update bullet positions
+    def _music_update(self):
+        self.boom_sound = pygame.mixer.Sound(r"C:\Users\hh\Desktop\python\alien_invasion\boom.wav")
+        self.shoot_sound = pygame.mixer.Sound(r"C:\Users\hh\Desktop\python\alien_invasion\shoot.wav")
+
+    def _fire_bullet(self):
         cureent_time = pygame.time.get_ticks()
+        last_time = getattr(self, 'last_bullet_time', 0)
         if cureent_time - last_time > self.settings.bullet_cooltime:
-            new_bullet = Bullet(self)
-            self.bullets.add(new_bullet)
+            lines = self.settings.bullet_line
+
+            if lines == 1:
+                self.bullets.add(Bullet(self))
+            elif lines == 2:
+                self.bullets.add(Bullet(self, offset_x=-10))
+                self.bullets.add(Bullet(self, offset_x=10))
+            else:
+                self.bullets.add(Bullet(self, offset_x=-20))
+                self.bullets.add(Bullet(self))
+                self.bullets.add(Bullet(self, offset_x=20))
+
+            self.shoot_sound.play()
             self.last_bullet_time = cureent_time
+
+    def _update_bullets(self):
+        self.bullets.update() # Update bullet positions
+        current_time = pygame.time.get_ticks()
+
+        if current_time > self.settings.bullet_buff_time:
+            self.settings.bullet_line = 1
+            self.settings.bullet_buff_time = 0
 
         for bullet in self.bullets.copy():
             if bullet.rect.bottom <= 0:
@@ -410,21 +561,25 @@ class AlienInvasion:
                 for aliens in collisions.values():
                     self.stats.score += self.settings.alien_points * len(aliens)
                     self.sb.prep_score()
-                    self.sb.check_high_score()      
+                    self.sb.check_high_score()  
+                    for alien in aliens:
+                        explosion = Explosion(alien.rect.center)
+                        self.explosions.add(explosion)
+                        self.boom_sound.play()    
 
     def _update_bombs(self):
         self.bombs.update()
         bomb_crashed = pygame.sprite.spritecollideany(self.ship, self.bombs)
-        if bomb_crashed:
+        if bomb_crashed and not self.settings.ship_invincible:
             self.bombs.remove(bomb_crashed)
             self._ship_hit()
 
     def _update_lasers(self):
         self.lasers.update()
         for laser in self.lasers.copy():
-            if self.ship.rect.colliderect(laser.rect):
+            if self.ship.rect.colliderect(laser.rect) and not self.settings.ship_invincible:
                 self._ship_hit()
-                
+           
 
     def _create_fleet(self):
         if self.aliens_reload:
@@ -438,8 +593,15 @@ class AlienInvasion:
             self.aliens.add(alien_trace)
             self.aliens_reload = self.settings.alien_reload
 
+    def _create_prop(self):
+        if random.random() < 0.005:
+            prop_list = [Add_life_prop, Add_bullet_prop, Add_defend_prop, Add_speed_prop]
+            choice = random.choice(prop_list)
+            self.props.add(choice(self))  
+            
+
     def _update_boss(self):
-        if self.sb.stats.score % 1000 == 0 and self.boss is None:
+        if self.sb.stats.score % 1000 == 0 and self.sb.stats.score !=0 and self.boss is None:
             self.boss = Boss(self)
         if self.boss:
             self.boss.update()
@@ -452,14 +614,33 @@ class AlienInvasion:
                     self.stats.score += self.settings.boss_points
                     self.sb.prep_score()
                     self.sb.check_high_score()
+                    break
 
     def _update_aliens(self):
         self.aliens.update()
         alien_crashed = pygame.sprite.spritecollideany(self.ship, self.aliens)
-        if alien_crashed:
+        if alien_crashed and not self.settings.ship_invincible:
             self.aliens.remove(alien_crashed)
             self._ship_hit()
         self._check_aliens_bottom()
+
+    def _update_props(self):
+        self.props.update()
+        for prop in pygame.sprite.spritecollide(self.ship, self.props, True):
+            if prop.type == "life":
+                self.stats.ships_left += 1
+                self.sb.prep_life()
+            elif prop.type == "bullet":
+                self.settings.bullet_line += 1
+                self.settings.bullet_buff_time = pygame.time.get_ticks() + 10000
+            elif prop.type == "defend":
+                self.settings.shield_active = True
+                self.settings.shield_durability = 1
+            elif prop.type == "speed":
+                self.settings.ship_speed += 5
+                self.settings.speed_buff_time = pygame.time.get_ticks() + 5000
+
+
             
     def _check_aliens_bottom(self):
         screen_rect = self.screen.get_rect()
@@ -470,28 +651,41 @@ class AlienInvasion:
                 break
 
     def _ship_hit(self):
-        self.stats.ships_left -= 1
-        self.sb.prep_life()
-        if self.stats.ships_left <= 0:
+        if self.settings.shield_durability:
+            self.settings.shield_durability -= 1
+            if self.settings.shield_durability <= 0:
+                self.settings.shield_active = False
+        else:
+            explosion = Explosion(self.ship.rect.center)
+            self.explosions.add(explosion)
+            self.boom_sound.play()
+            self.stats.ships_left -= 1
             self.sb.prep_life()
-            self.stats.game_active = False
-        else:  
-            self.ship.center_ship()  
-            sleep(0.2)
+            if self.stats.ships_left <= 0:
+                self.sb.prep_life()
+                self.stats.game_active = False
+            else:
+                self.settings.ship_invincible = True
+                self.settings.invincible_bufftime = pygame.time.get_ticks() + 2000  
+                self.ship.center_ship()  
+                sleep(0.2)
 
     def _check_play_button(self, mouse_pos):
         if self.play_button.rect.collidepoint(mouse_pos) and not self.stats.game_active:
             self.stats.reset_stats()
             self.bullets.empty()
             self.aliens.empty()
+            self.props.empty()
             self._create_fleet()
             self.sb.prep_score()
             self.sb.prep_high_score()
             self.sb.prep_life()
             self.ship.center_ship()
+            if self.boss:
+                self.boss.kill()
+                self.boss = None     
             self.stats.game_active = True
             
-
 
 if __name__ == '__main__':
     ai = AlienInvasion()
